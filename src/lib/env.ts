@@ -19,6 +19,43 @@ function opt(name: string, fallback: string): string {
   return v && v.trim() ? v.trim() : fallback;
 }
 
+/**
+ * Copying a private key out of a JSON file and into a dashboard field goes
+ * wrong in a handful of predictable ways. Rather than make the operator debug
+ * OpenSSL, accept every reasonable paste:
+ *   - the whole service account JSON file
+ *   - the key wrapped in the quotes it had in the JSON
+ *   - literal \n escapes instead of real newlines
+ *   - Windows line endings, or a missing trailing newline
+ */
+function normaliseKey(raw: string): string {
+  let key = raw.trim();
+
+  // The entire JSON file was pasted in.
+  if (key.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(key) as { private_key?: string };
+      if (parsed.private_key) key = parsed.private_key.trim();
+    } catch {
+      /* not valid JSON — fall through and treat it as a raw key */
+    }
+  }
+
+  // Surrounding quotes carried over from the JSON value.
+  if ((key.startsWith('"') && key.endsWith('"')) || (key.startsWith("'") && key.endsWith("'"))) {
+    key = key.slice(1, -1);
+  }
+
+  key = key
+    .replace(/\\n/g, '\n') // literal backslash-n escapes
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .trim();
+
+  // OpenSSL wants the PEM to end with a newline.
+  return key + '\n';
+}
+
 export const env = {
   get accessCode() {
     const code = req('APP_ACCESS_CODE');
@@ -48,8 +85,7 @@ export const env = {
     return req('GOOGLE_SERVICE_ACCOUNT_EMAIL');
   },
   get googleKey() {
-    // Vercel stores newlines as the two-character sequence \n, so restore them.
-    return req('GOOGLE_PRIVATE_KEY').replace(/\n/g, '\n');
+    return normaliseKey(req('GOOGLE_PRIVATE_KEY'));
   },
   get allowedOrigins(): string[] {
     const raw = process.env.ALLOWED_ORIGINS;
